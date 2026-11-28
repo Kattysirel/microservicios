@@ -1,0 +1,7 @@
+data/
+target/
+node_modules/
+__pycache__/
+*.db
+*.tar.gz
+*.pem
