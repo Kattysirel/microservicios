@@ -1,5 +1,7 @@
 # Microservicios con SQLite y Docker
 
+Repositorio: https://github.com/Kattysirel/microservicios
+
 | API | Lenguaje | Puerto | Base de datos | Volumen |
 |---|---|---|---|---|
 | Usuarios | Python | 8000 | users.db | users_data |
@@ -32,12 +34,15 @@ irm http://localhost:8000/users/1 -Method Put -ContentType application/json -Bod
 irm http://localhost:8000/users/1 -Method Delete
 ```
 
-Autenticación (una contraseña incorrecta responde 401)
+Autenticación (una contraseña incorrecta responde 401; usuario inicial: admin / admin123)
 
 ```powershell
 irm http://localhost:8001/health
-irm http://localhost:8001/login -Method Post -ContentType application/json -Body '{"username":"admin","password":"admin123"}'
 irm http://localhost:8001/register -Method Post -ContentType application/json -Body '{"username":"ana","password":"1234"}'
+irm http://localhost:8001/credentials
+irm http://localhost:8001/credentials/ana -Method Put -ContentType application/json -Body '{"password":"5678"}'
+irm http://localhost:8001/login -Method Post -ContentType application/json -Body '{"username":"ana","password":"5678"}'
+irm http://localhost:8001/credentials/ana -Method Delete
 irm http://localhost:8001/logs
 ```
 

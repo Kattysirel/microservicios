@@ -63,6 +63,45 @@ public class Main {
         }
     }
 
+    static List<Map<String, Object>> listCredentials() throws SQLException {
+        List<Map<String, Object>> list = new ArrayList<>();
+        try (Connection c = connect(); Statement s = c.createStatement();
+             ResultSet r = s.executeQuery("SELECT username FROM credentials ORDER BY username")) {
+            while (r.next()) list.add(Map.of("username", r.getString("username")));
+        }
+        return list;
+    }
+
+    static boolean updatePassword(String username, String password) throws Exception {
+        byte[] salt = new byte[16];
+        new SecureRandom().nextBytes(salt);
+        try (Connection c = connect();
+             PreparedStatement p = c.prepareStatement("UPDATE credentials SET salt = ?, password_hash = ? WHERE username = ?")) {
+            p.setString(1, HexFormat.of().formatHex(salt));
+            p.setString(2, hash(password, salt));
+            p.setString(3, username);
+            return p.executeUpdate() == 1;
+        }
+    }
+
+    static boolean deleteCredential(String username) throws SQLException {
+        try (Connection c = connect();
+             PreparedStatement p = c.prepareStatement("DELETE FROM credentials WHERE username = ?")) {
+            p.setString(1, username);
+            return p.executeUpdate() == 1;
+        }
+    }
+
+    static String readPassword(HttpExchange ex) throws IOException {
+        try {
+            String json = new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            Credentials cr = GSON.fromJson(json, Credentials.class);
+            return cr == null || cr.password() == null || cr.password().isEmpty() ? null : cr.password();
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
     static boolean checkLogin(Credentials cr) throws Exception {
         boolean valid = false;
         try (Connection c = connect()) {
@@ -129,6 +168,17 @@ public class Main {
                 send(ex, 200, Map.of("status", "ok", "service", "auth-api"));
             } else if (method.equals("GET") && path.equals("/logs")) {
                 send(ex, 200, logs());
+            } else if (method.equals("GET") && path.equals("/credentials")) {
+                send(ex, 200, listCredentials());
+            } else if (method.equals("PUT") && path.startsWith("/credentials/")) {
+                String username = path.substring("/credentials/".length());
+                String password = readPassword(ex);
+                if (password == null) send(ex, 400, Map.of("error", "password es obligatorio"));
+                else if (updatePassword(username, password)) send(ex, 200, Map.of("message", "Credencial actualizada"));
+                else send(ex, 404, Map.of("error", "Usuario no encontrado"));
+            } else if (method.equals("DELETE") && path.startsWith("/credentials/")) {
+                if (deleteCredential(path.substring("/credentials/".length()))) send(ex, 200, Map.of("message", "Credencial eliminada"));
+                else send(ex, 404, Map.of("error", "Usuario no encontrado"));
             } else if (method.equals("POST") && (path.equals("/login") || path.equals("/register"))) {
                 Credentials cr = readCredentials(ex);
                 if (cr == null) {
