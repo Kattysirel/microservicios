@@ -36,16 +36,3 @@ Documentación interactiva de Users: http://localhost:8000/docs
 ## Probar (PowerShell)
     powershell -ExecutionPolicy Bypass -File .\probar.ps1        # crea, consulta, actualiza y elimina
     powershell -ExecutionPolicy Bypass -File .\probar.ps1 -Ver   # solo consulta (para mostrar persistencia)
-
-## Desplegar en AWS (EC2)
-1. Crear una instancia EC2 Ubuntu 24.04 (recomendado t3.small, 20 GB) y descargar su llave `.pem`.
-2. Security Group: puerto 22 y puertos 8000-8003, solo desde "Mi IP" (las APIs no tienen control de acceso).
-3. Subir el proyecto desde la PC: `scp -i llave.pem microservicios.tar.gz ubuntu@IP:~`
-4. Entrar: `ssh -i llave.pem ubuntu@IP` y ejecutar:
-
-        sudo apt update && sudo apt install -y docker.io docker-compose-v2 docker-buildx
-        mkdir -p microservicios && tar -xzf microservicios.tar.gz -C microservicios && cd microservicios
-        sudo docker compose up -d --build
-        sudo docker compose ps
-
-5. Probar desde la PC: `powershell -ExecutionPolicy Bypass -File .\probar.ps1 -Servidor IP`
