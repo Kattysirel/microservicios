@@ -1,38 +1,66 @@
-# Microservicios multilenguaje con SQLite y Docker
+# Microservicios con SQLite y Docker
 
-| Servicio | Lenguaje | Puerto | Base de datos | Volumen |
+| API | Lenguaje | Puerto | Base de datos | Volumen |
 |---|---|---|---|---|
-| users-api | Python (FastAPI) | 8000 | users.db | users_data |
-| auth-api | Java 17 | 8001 | auth.db | auth_data |
-| orders-api | Go | 8002 | orders.db | orders_data |
-| products-api | JavaScript (Express) | 8003 | products.db | products_data |
-
-Cada base de datos se crea sola al iniciar su API. Los servicios no se comunican entre sí.
+| Usuarios | Python | 8000 | users.db | users_data |
+| Autenticación | Java | 8001 | auth.db | auth_data |
+| Pedidos | Go | 8002 | orders.db | orders_data |
+| Productos | JavaScript | 8003 | products.db | products_data |
 
 ## Ejecutar
-Requisito: Docker Desktop abierto.
 
-    docker compose up -d --build     # construir y levantar
-    docker compose ps                # estado
-    docker compose logs              # logs
-    docker compose down              # detener y eliminar contenedores (los datos se conservan)
+Con Docker Desktop abierto, en esta carpeta:
 
-No usar `docker compose down -v`, porque borra los volúmenes y los datos.
+```
+docker compose up -d --build
+docker compose ps
+docker compose logs
+docker compose down
+```
 
-## Endpoints
-Todas las APIs tienen `GET /health`.
-
-| API | Endpoints | Cuerpo JSON |
-|---|---|---|
-| Users | POST, GET `/users`; GET, PUT, DELETE `/users/{id}` | `{"name","email","password"}` |
-| Auth | POST `/login`, POST `/register`, GET `/logs` | `{"username","password"}` |
-| Orders | POST, GET `/orders`; GET, PUT, DELETE `/orders/{id}` | crear: `{"customer","product","quantity","total"}`; actualizar: `{"status"}` |
-| Products | POST, GET `/products`; GET, PUT, DELETE `/products/{id}` | `{"name","price","description","stock"}` |
-
-Estados de pedido: pendiente, enviado, entregado, cancelado.
-Usuario de prueba de Auth: `admin` / `admin123` (solo para la demostración).
-Documentación interactiva de Users: http://localhost:8000/docs
+Los datos se conservan después de `docker compose down`. La opción `-v` los borra.
 
 ## Probar (PowerShell)
-    powershell -ExecutionPolicy Bypass -File .\probar.ps1        # crea, consulta, actualiza y elimina
-    powershell -ExecutionPolicy Bypass -File .\probar.ps1 -Ver   # solo consulta (para mostrar persistencia)
+
+Usuarios
+
+```powershell
+irm http://localhost:8000/users -Method Post -ContentType application/json -Body '{"name":"Ana","email":"ana@mail.com","password":"1234"}'
+irm http://localhost:8000/users
+irm http://localhost:8000/users/1
+irm http://localhost:8000/users/1 -Method Put -ContentType application/json -Body '{"name":"Ana Maria","email":"ana@mail.com","password":"1234"}'
+irm http://localhost:8000/users/1 -Method Delete
+```
+
+Autenticación (una contraseña incorrecta responde 401)
+
+```powershell
+irm http://localhost:8001/health
+irm http://localhost:8001/login -Method Post -ContentType application/json -Body '{"username":"admin","password":"admin123"}'
+irm http://localhost:8001/register -Method Post -ContentType application/json -Body '{"username":"ana","password":"1234"}'
+irm http://localhost:8001/logs
+```
+
+Pedidos (estados: pendiente, enviado, entregado, cancelado)
+
+```powershell
+irm http://localhost:8002/orders -Method Post -ContentType application/json -Body '{"customer":"Ana","product":"Laptop","quantity":1,"total":850}'
+irm http://localhost:8002/orders
+irm http://localhost:8002/orders/1
+irm http://localhost:8002/orders/1 -Method Put -ContentType application/json -Body '{"status":"enviado"}'
+irm http://localhost:8002/orders/1 -Method Delete
+```
+
+Productos
+
+```powershell
+irm http://localhost:8003/products -Method Post -ContentType application/json -Body '{"name":"Laptop","price":850,"description":"14 pulgadas","stock":5}'
+irm http://localhost:8003/products
+irm http://localhost:8003/products/1
+irm http://localhost:8003/products/1 -Method Put -ContentType application/json -Body '{"name":"Laptop","price":800,"description":"14 pulgadas","stock":5}'
+irm http://localhost:8003/products/1 -Method Delete
+```
+
+## Persistencia
+
+Crear un registro, ejecutar `docker compose down` y `docker compose up -d`, y consultarlo de nuevo.

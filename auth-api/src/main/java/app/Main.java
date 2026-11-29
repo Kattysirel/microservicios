@@ -1,4 +1,3 @@
-// Auth API (Java + SQLite)
 package app;
 
 import com.google.gson.Gson;
@@ -49,7 +48,6 @@ public class Main {
             s.execute("CREATE TABLE IF NOT EXISTS credentials (username TEXT PRIMARY KEY, salt TEXT NOT NULL, password_hash TEXT NOT NULL)");
             s.execute("CREATE TABLE IF NOT EXISTS login_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL, success INTEGER NOT NULL, created_at TEXT NOT NULL)");
         }
-        // Usuario de prueba para la demostracion
         saveUser("admin", "admin123");
     }
 

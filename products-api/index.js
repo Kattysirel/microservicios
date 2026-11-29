@@ -1,4 +1,3 @@
-// Products API (JavaScript + Express + SQLite)
 const fs = require('fs');
 const path = require('path');
 const express = require('express');

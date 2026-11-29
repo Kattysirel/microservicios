@@ -1,4 +1,3 @@
-// Orders API (Go + SQLite)
 package main
 
 import (

@@ -1,4 +1,3 @@
-# Users API (Python + FastAPI + SQLite)
 import hashlib
 import os
 import sqlite3
@@ -12,7 +11,6 @@ os.makedirs(os.path.dirname(DB_PATH) or ".", exist_ok=True)
 
 
 def query(sql, params=()):
-    """Ejecuta SQL y devuelve (filas, ultimo_id, filas_afectadas)."""
     with closing(sqlite3.connect(DB_PATH)) as con:
         con.row_factory = sqlite3.Row
         with con:
