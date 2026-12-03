@@ -20,14 +20,23 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import software.amazon.awssdk.regions.Region;
+import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
+import software.amazon.awssdk.services.dynamodb.model.*;
 
 public class Main {
     static final Gson GSON = new Gson();
     static final String DB_PATH = System.getenv().getOrDefault("DB_PATH", "data/auth.db");
+    // DB_TYPE=sqlite (local, por defecto) o dynamodb (AWS)
+    static final boolean DYNAMO = System.getenv().getOrDefault("DB_TYPE", "sqlite").equalsIgnoreCase("dynamodb");
+    static final String TABLE = System.getenv().getOrDefault("DYNAMODB_TABLE", "auth_table");
+    static final String LOG_PREFIX = "LOG#";
+    static DynamoDbClient dynamo;
 
     record Credentials(String username, String password) {}
 
@@ -41,7 +50,7 @@ public class Main {
         return HexFormat.of().formatHex(key);
     }
 
-    static void initDatabase() throws Exception {
+    static void sqlInitDatabase() throws Exception {
         File parent = new File(DB_PATH).getAbsoluteFile().getParentFile();
         parent.mkdirs();
         try (Connection c = connect(); Statement s = c.createStatement()) {
@@ -51,7 +60,7 @@ public class Main {
         saveUser("admin", "admin123");
     }
 
-    static boolean saveUser(String username, String password) throws Exception {
+    static boolean sqlSaveUser(String username, String password) throws Exception {
         byte[] salt = new byte[16];
         new SecureRandom().nextBytes(salt);
         try (Connection c = connect();
@@ -63,7 +72,7 @@ public class Main {
         }
     }
 
-    static List<Map<String, Object>> listCredentials() throws SQLException {
+    static List<Map<String, Object>> sqlListCredentials() throws SQLException {
         List<Map<String, Object>> list = new ArrayList<>();
         try (Connection c = connect(); Statement s = c.createStatement();
              ResultSet r = s.executeQuery("SELECT username FROM credentials ORDER BY username")) {
@@ -72,7 +81,7 @@ public class Main {
         return list;
     }
 
-    static boolean updatePassword(String username, String password) throws Exception {
+    static boolean sqlUpdatePassword(String username, String password) throws Exception {
         byte[] salt = new byte[16];
         new SecureRandom().nextBytes(salt);
         try (Connection c = connect();
@@ -84,13 +93,142 @@ public class Main {
         }
     }
 
-    static boolean deleteCredential(String username) throws SQLException {
+    static boolean sqlDeleteCredential(String username) throws SQLException {
         try (Connection c = connect();
              PreparedStatement p = c.prepareStatement("DELETE FROM credentials WHERE username = ?")) {
             p.setString(1, username);
             return p.executeUpdate() == 1;
         }
     }
+
+
+    // ---------- DynamoDB (tabla auth_table, clave de particion "username" String) ----------
+    // Credenciales: username, salt, password_hash. Intentos de login: username = "LOG#<marca de tiempo>".
+
+    static String str(Map<String, AttributeValue> item, String key) {
+        AttributeValue v = item.get(key);
+        return v == null ? null : v.s();
+    }
+
+    static List<Map<String, AttributeValue>> scanAll() {
+        List<Map<String, AttributeValue>> all = new ArrayList<>();
+        for (ScanResponse page : dynamo.scanPaginator(ScanRequest.builder().tableName(TABLE).build())) {
+            all.addAll(page.items());
+        }
+        return all;
+    }
+
+    static boolean ddbSaveUser(String username, String password) throws Exception {
+        byte[] salt = new byte[16];
+        new SecureRandom().nextBytes(salt);
+        try {
+            dynamo.putItem(PutItemRequest.builder().tableName(TABLE)
+                    .item(Map.of(
+                            "username", AttributeValue.fromS(username),
+                            "salt", AttributeValue.fromS(HexFormat.of().formatHex(salt)),
+                            "password_hash", AttributeValue.fromS(hash(password, salt))))
+                    .conditionExpression("attribute_not_exists(username)")
+                    .build());
+            return true;
+        } catch (ConditionalCheckFailedException e) {
+            return false;
+        }
+    }
+
+    static List<Map<String, Object>> ddbListCredentials() {
+        List<Map<String, Object>> list = new ArrayList<>();
+        scanAll().stream()
+                .map(i -> str(i, "username"))
+                .filter(u -> u != null && !u.startsWith(LOG_PREFIX))
+                .sorted()
+                .forEach(u -> list.add(Map.of("username", u)));
+        return list;
+    }
+
+    static boolean ddbUpdatePassword(String username, String password) throws Exception {
+        byte[] salt = new byte[16];
+        new SecureRandom().nextBytes(salt);
+        try {
+            dynamo.updateItem(UpdateItemRequest.builder().tableName(TABLE)
+                    .key(Map.of("username", AttributeValue.fromS(username)))
+                    .updateExpression("SET salt = :s, password_hash = :h")
+                    .conditionExpression("attribute_exists(username)")
+                    .expressionAttributeValues(Map.of(
+                            ":s", AttributeValue.fromS(HexFormat.of().formatHex(salt)),
+                            ":h", AttributeValue.fromS(hash(password, salt))))
+                    .build());
+            return true;
+        } catch (ConditionalCheckFailedException e) {
+            return false;
+        }
+    }
+
+    static boolean ddbDeleteCredential(String username) {
+        try {
+            dynamo.deleteItem(DeleteItemRequest.builder().tableName(TABLE)
+                    .key(Map.of("username", AttributeValue.fromS(username)))
+                    .conditionExpression("attribute_exists(username)")
+                    .build());
+            return true;
+        } catch (ConditionalCheckFailedException e) {
+            return false;
+        }
+    }
+
+    static boolean ddbCheckLogin(Credentials cr) throws Exception {
+        boolean valid = false;
+        Map<String, AttributeValue> item = dynamo.getItem(GetItemRequest.builder().tableName(TABLE)
+                .key(Map.of("username", AttributeValue.fromS(cr.username()))).build()).item();
+        if (item != null && !item.isEmpty() && str(item, "salt") != null) {
+            String candidate = hash(cr.password(), HexFormat.of().parseHex(str(item, "salt")));
+            valid = MessageDigest.isEqual(candidate.getBytes(), str(item, "password_hash").getBytes());
+        }
+        String key = LOG_PREFIX + String.format("%013d", System.currentTimeMillis()) + "-"
+                + String.format("%06d", new SecureRandom().nextInt(1_000_000));
+        dynamo.putItem(PutItemRequest.builder().tableName(TABLE).item(Map.of(
+                "username", AttributeValue.fromS(key),
+                "log_username", AttributeValue.fromS(cr.username()),
+                "success", AttributeValue.fromBool(valid),
+                "created_at", AttributeValue.fromS(Instant.now().toString()))).build());
+        return valid;
+    }
+
+    static List<Map<String, Object>> ddbLogs() {
+        List<Map<String, AttributeValue>> items = scanAll().stream()
+                .filter(i -> str(i, "username") != null && str(i, "username").startsWith(LOG_PREFIX))
+                .sorted(Comparator.comparing(i -> str(i, "username")))
+                .toList();
+        List<Map<String, Object>> list = new ArrayList<>();
+        int n = 1;
+        for (Map<String, AttributeValue> i : items) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("id", n++);
+            row.put("username", str(i, "log_username"));
+            row.put("success", Boolean.TRUE.equals(i.get("success").bool()));
+            row.put("created_at", str(i, "created_at"));
+            list.add(row);
+        }
+        return list;
+    }
+
+    // ---------- Seleccion segun DB_TYPE ----------
+
+    static void initDatabase() throws Exception {
+        if (DYNAMO) {
+            String region = System.getenv().getOrDefault("AWS_REGION", System.getenv().getOrDefault("AWS_DEFAULT_REGION", "us-east-1"));
+            dynamo = DynamoDbClient.builder().region(Region.of(region)).build();
+            ddbSaveUser("admin", "admin123");
+        } else {
+            sqlInitDatabase();
+        }
+    }
+
+    static boolean saveUser(String u, String p) throws Exception { return DYNAMO ? ddbSaveUser(u, p) : sqlSaveUser(u, p); }
+    static List<Map<String, Object>> listCredentials() throws Exception { return DYNAMO ? ddbListCredentials() : sqlListCredentials(); }
+    static boolean updatePassword(String u, String p) throws Exception { return DYNAMO ? ddbUpdatePassword(u, p) : sqlUpdatePassword(u, p); }
+    static boolean deleteCredential(String u) throws Exception { return DYNAMO ? ddbDeleteCredential(u) : sqlDeleteCredential(u); }
+    static boolean checkLogin(Credentials cr) throws Exception { return DYNAMO ? ddbCheckLogin(cr) : sqlCheckLogin(cr); }
+    static List<Map<String, Object>> logs() throws Exception { return DYNAMO ? ddbLogs() : sqlLogs(); }
 
     static String readPassword(HttpExchange ex) throws IOException {
         try {
@@ -102,7 +240,7 @@ public class Main {
         }
     }
 
-    static boolean checkLogin(Credentials cr) throws Exception {
+    static boolean sqlCheckLogin(Credentials cr) throws Exception {
         boolean valid = false;
         try (Connection c = connect()) {
             try (PreparedStatement p = c.prepareStatement("SELECT salt, password_hash FROM credentials WHERE username = ?")) {
@@ -124,7 +262,7 @@ public class Main {
         return valid;
     }
 
-    static List<Map<String, Object>> logs() throws SQLException {
+    static List<Map<String, Object>> sqlLogs() throws SQLException {
         List<Map<String, Object>> list = new ArrayList<>();
         try (Connection c = connect(); Statement s = c.createStatement();
              ResultSet r = s.executeQuery("SELECT id, username, success, created_at FROM login_logs ORDER BY id")) {
@@ -165,7 +303,7 @@ public class Main {
             String path = ex.getRequestURI().getPath();
             String method = ex.getRequestMethod();
             if (method.equals("GET") && path.equals("/health")) {
-                send(ex, 200, Map.of("status", "ok", "service", "auth-api"));
+                send(ex, 200, Map.of("status", "ok", "service", "auth-api", "db", DYNAMO ? "dynamodb" : "sqlite"));
             } else if (method.equals("GET") && path.equals("/logs")) {
                 send(ex, 200, logs());
             } else if (method.equals("GET") && path.equals("/credentials")) {
@@ -205,6 +343,6 @@ public class Main {
         HttpServer server = HttpServer.create(new InetSocketAddress("0.0.0.0", 8001), 0);
         server.createContext("/", Main::route);
         server.start();
-        System.out.println("Auth API en el puerto 8001");
+        System.out.println("Auth API en el puerto 8001 (db: " + (DYNAMO ? "dynamodb" : "sqlite") + ")");
     }
 }
