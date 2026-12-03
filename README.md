@@ -78,3 +78,33 @@ Crear un registro, ejecutar `docker compose down` y `docker compose up -d`, y co
 - Acceso externo por IP pública de cada tarea, controlado por el grupo de seguridad `microservicios-sg`.
 - Logs en **CloudWatch** (`/ecs/<servicio>`).
 - Definiciones de tarea en la carpeta `aws/`.
+
+## Arquitectura en AWS
+
+- **Imágenes**: 4 repositorios privados en Amazon ECR (`users-api`, `auth-api`, `orders-api`, `products-api`).
+- **Cómputo**: clúster de Amazon ECS con AWS Fargate, 1 servicio por microservicio (puertos 8000, 8001, 8002, 8003).
+- **Base de datos**: Amazon DynamoDB, una tabla independiente por servicio:
+  `users_table` (id), `auth_table` (username), `orders_table` (id), `products_table` (id).
+- **Selección de BD**: el mismo código elige la base con variables de entorno:
+  - `DB_TYPE=sqlite` (por defecto, local con Docker Compose) o `DB_TYPE=dynamodb` (AWS)
+  - `DYNAMODB_TABLE=<nombre de la tabla>`
+  - `AWS_REGION=us-east-1`
+- **Permisos (IAM)**: `ecsTaskExecutionRole` (descargar imágenes y escribir logs) y `ecsTaskRoleDynamo`
+  (rol de la tarea con acceso a DynamoDB). No hay credenciales en el código ni en el repositorio.
+- **Logs**: Amazon CloudWatch, grupos `/ecs/<servicio>`.
+- **Persistencia**: los datos viven en DynamoDB, por lo que se conservan al reemplazar las tareas de Fargate.
+
+## Ejecución local
+
+```bash
+docker compose up --build
+```
+Usa SQLite con un volumen por servicio. Puertos: users 8000, auth 8001, orders 8002, products 8003.
+
+## Despliegue en AWS
+
+1. Crear las 4 tablas en DynamoDB.
+2. Crear el rol de tarea `ecsTaskRoleDynamo` (política AmazonDynamoDBFullAccess_v2).
+3. Construir y subir las 4 imágenes a ECR.
+4. Registrar las definiciones de tarea de la carpeta `aws/` (variables `DB_TYPE`, `DYNAMODB_TABLE`, `AWS_REGION`).
+5. Crear/actualizar los 4 servicios de ECS en Fargate.
