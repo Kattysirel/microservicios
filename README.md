@@ -69,3 +69,12 @@ irm http://localhost:8003/products/1 -Method Delete
 ## Persistencia
 
 Crear un registro, ejecutar `docker compose down` y `docker compose up -d`, y consultarlo de nuevo.
+
+## Arquitectura en AWS
+
+- Imágenes Docker en **Amazon ECR** (un repositorio por servicio).
+- Cuatro servicios en **Amazon ECS con AWS Fargate** (clúster `microservicios`), uno por API (puertos 8000-8003).
+- Cada API guarda su base SQLite en `/app/data`, montado desde **Amazon EFS** con un punto de acceso propio (`/users`, `/auth`, `/orders`, `/products`).
+- Acceso externo por IP pública de cada tarea, controlado por el grupo de seguridad `microservicios-sg`.
+- Logs en **CloudWatch** (`/ecs/<servicio>`).
+- Definiciones de tarea en la carpeta `aws/`.
